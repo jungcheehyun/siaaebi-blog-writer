@@ -5,7 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-APP_VERSION = 'v18.24'
+APP_VERSION = 'v18.25'
 RELEASES_API = 'https://api.github.com/repos/jungcheehyun/siaaebi-blog-writer/releases/latest'
 UPDATE_ASSET = 'siaaebi-update.zip'
 CHECKSUM_ASSET = 'siaaebi-update.zip.sha256'
@@ -250,7 +250,7 @@ def load_editor_positions():
         offset = data.get('quote_exit_offset', 500)
         result['quote_exit_offset'] = offset if isinstance(offset, int) and 100 <= offset <= 1500 else 500
         delay=data.get('photo_settle_seconds',12)
-        result['photo_settle_seconds']=delay if type(delay) is int and 8 <= delay <= 30 else 12
+        result['photo_settle_seconds']=delay if type(delay) is int and 3 <= delay <= 30 else 12
         result['body_anchor_verified'] = data.get('body_anchor_verified') is True
         return result
     except (OSError, ValueError, TypeError):
@@ -952,6 +952,10 @@ def _paste_filename_by_visible_row(dialog, filename, notify):
             except Exception: pass
 
 
+def photo_upload_delay(seconds, suffix):
+    return max(3,min(30,int(seconds)))+(1.5 if suffix.lower()=='.gif' else 0)
+
+
 def upload_via_naver_button(path, photo_button, notify, photo_settle_seconds=12):
     """Fail closed when Windows file picker is missing; never type path into blog."""
     import pyautogui, pyperclip
@@ -960,156 +964,55 @@ def upload_via_naver_button(path, photo_button, notify, photo_settle_seconds=12)
     path=Path(path).resolve()
     if not path.is_file():
         raise FileNotFoundError(f'사진 파일이 존재하지 않습니다: {path}\n원고 생성 후 사진 폴더를 옮겼다면 원고를 다시 생성하세요.')
-    if _wait_for_native_file_dialog(timeout=.3):
-        raise RuntimeError('이전 사진 선택 창이 아직 열려 있습니다. 창을 닫고 다시 입력을 시작하세요: ' + path.name)
-    # Naver SmartEditor toolbar: click the green '사진' icon itself,
-    # not the media menu or the editor body.
-    x, y = photo_button
-    width, height = pyautogui.size()
-    if not (0 <= x < width and 0 <= y < height):
-        raise RuntimeError(f'저장된 사진 버튼 좌표 {(x, y)}가 현재 화면 범위를 벗어났습니다. 위치를 다시 지정하세요.')
-    notify(f'상단 초록색 [사진] 버튼 클릭: ({x}, {y})')
-    pyautogui.moveTo(x, y, duration=.3)
-    pyautogui.click(x=x, y=y)
-    if not _wait_for_native_file_dialog(timeout=16.0):
+    if not _wait_for_native_file_dialog(timeout=.3):
+        # Naver SmartEditor toolbar: click the green '사진' icon itself,
+        # not the media menu or the editor body.
+        x, y = photo_button
+        width, height = pyautogui.size()
+        if not (0 <= x < width and 0 <= y < height):
+            raise RuntimeError(f'저장된 사진 버튼 좌표 {(x, y)}가 현재 화면 범위를 벗어났습니다. 위치를 다시 지정하세요.')
+        notify(f'상단 초록색 [사진] 버튼 클릭: ({x}, {y})')
+        pyautogui.moveTo(x, y, duration=.3)
+        pyautogui.click(x=x, y=y)
+    if not _wait_for_native_file_dialog(timeout=8.0):
         raise RuntimeError(
             '상단 [사진] 버튼 클릭 후 Windows 파일 선택 창을 확인하지 못했습니다.\n'
             '네이버 글쓰기 창을 최대화하고 [네이버 사진 버튼 위치 지정 (5초)]으로 '
             '초록색 [사진] 아이콘의 위치를 다시 저장하세요.\n'
             '잘못된 위치에 파일 경로를 입력하지 않고 안전하게 중지했습니다.')
-    # Prefer the actual Windows native File name control over keyboard shortcuts.
-    # On some Windows 11/OneDrive dialogs Alt+N/Ctrl+V targets a different field.
-    import ctypes
     import win32gui
-    from ctypes import wintypes
-    dialog = win32gui.GetForegroundWindow()
-    if not dialog or win32gui.GetClassName(dialog) != '#32770':
-        raise RuntimeError('Windows 파일 선택 창이 활성화되어 있지 않습니다. 다시 시도해 주세요.')
-
-    def dialog_closed():
-        return not win32gui.IsWindow(dialog)
-
-    def filename_edits():
-        """Find the actual filename Edit beneath common dialog control 1148."""
-        controls=[]
-        name_combo=win32gui.GetDlgItem(dialog,1148)
-        def collect(child,_):
-            if win32gui.GetClassName(child)=='Edit' and win32gui.IsWindowVisible(child):
-                rect=win32gui.GetWindowRect(child)
-                if rect[2]-rect[0]>=70 and rect[3]-rect[1]>=12:
-                    controls.append((rect[1],child))
-        if name_combo:
-            if win32gui.GetClassName(name_combo)=='Edit':
-                collect(name_combo,None)
-            win32gui.EnumChildWindows(name_combo,collect,None)
-        if not controls:
-            dlg_rect=win32gui.GetWindowRect(dialog)
-            win32gui.EnumChildWindows(dialog,collect,None)
-            controls=[item for item in controls
-                      if item[0]>dlg_rect[1]+(dlg_rect[3]-dlg_rect[1])*.55]
-        return [item[1] for item in sorted(controls,reverse=True)]
-
-    opened=False
-    try:
-        opened=_paste_filename_by_visible_row(dialog,str(path),notify)
-    except Exception as e:
-        notify('파일 이름 직접 입력 오류: '+str(e))
-    edits=[] if opened else filename_edits()
-    if not opened:
-        notify('직접 입력 검증 실패 · 기존 입력칸 탐색으로 복구: '+str(len(edits))+'개')
-    for edit in edits:
-        if dialog_closed() or win32gui.GetForegroundWindow()!=dialog:
-            raise RuntimeError('파일명을 입력하기 전에 사진 선택 창의 포커스가 바뀌었습니다: '+path.name)
+    dialog=win32gui.GetForegroundWindow()
+    if not dialog or win32gui.GetClassName(dialog)!='#32770':
+        raise RuntimeError('사진 선택 창이 활성화되지 않았습니다.')
+    # Windows common file dialog: Alt+N focuses the File name edit.
+    pyautogui.hotkey('alt','n')
+    time.sleep(.25)
+    if win32gui.GetForegroundWindow()!=dialog:
+        raise RuntimeError('사진 선택 창 포커스가 바뀌었습니다.')
+    pyperclip.copy(str(path))
+    pyautogui.hotkey('ctrl','v')
+    time.sleep(.3)
+    if win32gui.GetForegroundWindow()!=dialog:
+        raise RuntimeError('사진 선택 창 포커스가 바뀌었습니다.')
+    pyautogui.press('enter')
+    # Wait for the picker to close, rather than blindly typing the next block.
+    deadline=time.monotonic()+12.0
+    import win32gui
+    while time.monotonic()<deadline:
         try:
-            opened=_write_windows_file_name(edit,str(path))
+            if not win32gui.IsWindow(dialog):break
         except Exception as e:
-            notify('Windows 파일명 직접 입력 오류: '+str(e))
-        if not opened:
-            try:
-                opened=_paste_windows_file_name(edit,str(path))
-            except Exception as e:
-                notify('파일 이름 칸 붙여넣기 오류: '+str(e))
-        if opened:
-            notify('사진 파일 전체 경로 입력·읽기 검증 성공: '+path.name)
-            break
-    if not opened:
-        # A different Windows 10/11 dialog layout may expose no Edit under
-        # standard control 1148. Focus the File name(N) field by accelerator.
-        # Never use Alt+N when a browser/Explorer/viewer has foreground focus.
-        focus_edit=_recover_filename_control_with_shortcut(dialog,notify)
-        if focus_edit:
-            notify('파일명 단축키로 입력칸 확인 · ID='+
-                   str(win32gui.GetDlgCtrlID(focus_edit)))
-            try:
-                opened=_write_windows_file_name(focus_edit,str(path))
-            except Exception as e:
-                notify('복구된 파일명 칸 직접 입력 오류: '+str(e))
-            if not opened:
-                opened=_paste_windows_file_name(focus_edit,str(path))
-        else:
-            notify('Alt+N 후 파일 이름 칸 확인 실패 · 다른 곳에 입력하지 않고 중단')
-    if not opened:
-        raise RuntimeError(
-            'Windows 파일 이름 칸 자동 입력 실패: '+path.name+
-            ' / 입력칸 후보 '+str(len(edits))+'개 / Alt+N 복구 시도 완료. '
-            '다른 창에 경로를 입력하지 않도록 정지했습니다. '
-            'F7 이어쓰기로 이 사진부터 재시도할 수 있습니다.')
-    notify('사진 경로 검증 성공 · 이제 Windows 열기 버튼 실행: '+path.name)
-    notify('Windows 사진 파일 이름 칸에 전체 경로 입력 확인: ' + path.name)
-    # Only click a verified IDOK button owned by the SAME active picker.
-    # Blind Enter can open the highlighted photo in a viewer.
-    if dialog_closed() or win32gui.GetForegroundWindow() != dialog:
-        raise RuntimeError('열기 실행 직전 사진 선택 창의 포커스가 바뀌었습니다: ' + path.name)
-    open_button = win32gui.GetDlgItem(dialog, 1)  # IDOK
-    if not open_button or not win32gui.IsWindowVisible(open_button):
-        raise RuntimeError('사진 선택 창의 열기 버튼을 찾지 못했습니다: ' + path.name)
-    left, top, right, bottom = win32gui.GetWindowRect(open_button)
-    dlg_left, dlg_top, dlg_right, dlg_bottom = win32gui.GetWindowRect(dialog)
-    if not (dlg_left <= left < right <= dlg_right
-            and dlg_top <= top < bottom <= dlg_bottom):
-        raise RuntimeError('사진 선택 창의 열기 버튼 좌표가 비정상입니다: ' + path.name)
-    pyautogui.click((left + right) // 2, (top + bottom) // 2)
-    for _ in range(100):
-        if dialog_closed():
-            break
+            raise RuntimeError('사진 선택 창 닫힘 확인 실패') from e
         time.sleep(.25)
-
-    # Never retry blind Alt+N/Enter here: Enter can open a highlighted file
-    # or a viewer when filename focus is not guaranteed.
-    # Do NOT use Ctrl+L with a full image path either.
-    if not dialog_closed():
-        raise RuntimeError(
-            '사진 파일 선택 창이 그대로 열려 있어 자동입력을 중단했습니다: '
-            + path.name + '. 파일 이름 칸에 정확한 경로가 들어갔는지 확인하세요.')
-    # File dialog closing does NOT guarantee that Naver has received the image.
-    # If a photo viewer or Explorer has focus, stop before typing A. into it.
-    time.sleep(.65)
-    active_hwnd = win32gui.GetForegroundWindow()
-    active_class = win32gui.GetClassName(active_hwnd) if active_hwnd else ''
-    active_title = win32gui.GetWindowText(active_hwnd) if active_hwnd else ''
-    if active_class not in ('Chrome_WidgetWin_1', 'MozillaWindowClass'):
-        raise RuntimeError(
-            '사진 선택 후 네이버 브라우저가 활성화되지 않았습니다. '
-            '사진이 뷰어로 열렸거나 다른 창에 포커스가 있을 수 있습니다. '
-            '자동입력을 중단했습니다: ' + path.name + ' / 활성 창: ' + active_title[:70])
-    notify('사진 선택 창 닫힘 · 네이버 화면 복귀 확인: ' + path.name)
-    # The file chooser closing is NOT proof of completion in SmartEditor.
-    # Offer a conservative, per-PC configurable pause; account for large files.
-    # We cannot inspect Naver's internal upload state without a browser integration.
-    base=max(8,min(30,int(photo_settle_seconds)))
-    try:
-        size_padding=min(6,int(path.stat().st_size / 2000000))
-    except OSError:
-        size_padding=0
-    delay=min(36,base+size_padding+(3 if path.suffix.lower()=='.gif' else 0))
+    else:
+        raise RuntimeError(f'사진 선택 창이 닫히지 않았습니다: {path.name}. 파일 이름 오류를 확인해 주세요.')
+    delay=photo_upload_delay(photo_settle_seconds,path.suffix)
     notify(f'네이버 사진 처리 대기 {delay}초: '+path.name)
     time.sleep(delay)
-    if _wait_for_native_file_dialog(timeout=.2):
-        raise RuntimeError('사진 대기 중 파일 선택 창이 다시 열렸습니다. 자동입력을 중단합니다: '+path.name)
-    active_hwnd=win32gui.GetForegroundWindow()
-    if not active_hwnd or win32gui.GetClassName(active_hwnd) not in ('Chrome_WidgetWin_1','MozillaWindowClass'):
-        raise RuntimeError('사진 대기 후 네이버 브라우저가 활성 상태가 아닙니다. 자동입력을 중단합니다: '+path.name)
-    notify('사진 처리 대기 완료: '+path.name+' (본문에 실제 첨부됐는지 확인 가능)')
+    active=win32gui.GetForegroundWindow()
+    if not active or win32gui.GetClassName(active) not in ('Chrome_WidgetWin_1','MozillaWindowClass'):
+        raise RuntimeError('사진 선택 후 네이버 브라우저가 활성화되지 않았습니다: '+path.name)
+    notify('사진 선택 창 처리 완료: '+path.name+' — 화면에서 업로드 결과를 확인해 주세요.')
 
 
 def apply_quote(quote_button, quote_style, notify):
@@ -1363,9 +1266,9 @@ class App:
         ttk.Label(exit_row,text='기본 500 · 본문 첫 줄 좌표 기준 · 화면 배율이 바뀌면 재조정',foreground='#5d6870').pack(side='left')
         photo_delay_row=ttk.Frame(positions_panel);photo_delay_row.pack(fill='x',pady=(5,0))
         ttk.Label(photo_delay_row,text='사진 업로드 후 대기 시간 (초)').pack(side='left')
-        ttk.Spinbox(photo_delay_row,from_=8,to=30,increment=2,width=6,
+        ttk.Spinbox(photo_delay_row,from_=3,to=30,increment=1,width=6,
                     textvariable=self.photo_settle_seconds).pack(side='left',padx=(8,6))
-        ttk.Label(photo_delay_row,text='기본 12초 · 느린 PC는 18~24초 권장 (큰 파일은 추가 대기)',
+        ttk.Label(photo_delay_row,text='3~30초 선택 · GIF는 1.5초 추가 · 느린 PC는 더 길게 설정',
                   foreground='#5d6870').pack(side='left')
 
         positions_row=ttk.Frame(positions_panel);positions_row.pack(fill='x',pady=(4,4))
@@ -1394,7 +1297,7 @@ class App:
             offset=int(self.quote_exit_offset.get())
             if not 100 <= offset <= 1500:return
             photo_delay=int(self.photo_settle_seconds.get())
-            if not 8 <= photo_delay <= 30:return
+            if not 3 <= photo_delay <= 30:return
             save_editor_positions(self)
         except (ValueError, tk.TclError, OSError):
             pass
