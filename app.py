@@ -5,7 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-APP_VERSION = 'v18.25'
+APP_VERSION = 'v18.26'
 RELEASES_API = 'https://api.github.com/repos/jungcheehyun/siaaebi-blog-writer/releases/latest'
 UPDATE_ASSET = 'siaaebi-update.zip'
 CHECKSUM_ASSET = 'siaaebi-update.zip.sha256'
@@ -195,6 +195,8 @@ A.
    프로그램이 프레임 인용구에 '마무리한마디'를 자동 입력하므로
    원고에는 '마무리한마디'라는 문장을 따로 추가하지 마세요
    총평을 Q. 형식으로 작성하지 마세요
+   '시아애비의 최종 추천은?', '마무리하면서', '총평'도 Q/A로 쓰지 말고 반드시 [마무리]로 시작하세요
+   마지막 사진 이후의 최종 추천과 재방문 소감은 [마무리] 아래 일반 문장으로만 작성하세요
    총평과 해시태그는 프레임 밖의 일반 글로 처리됩니다
 
 [글쓰기 스타일]
@@ -249,12 +251,12 @@ def load_editor_positions():
                 result[key] = tuple(point)
         offset = data.get('quote_exit_offset', 500)
         result['quote_exit_offset'] = offset if isinstance(offset, int) and 100 <= offset <= 1500 else 500
-        delay=data.get('photo_settle_seconds',12)
-        result['photo_settle_seconds']=delay if type(delay) is int and 3 <= delay <= 30 else 12
+        delay=data.get('photo_settle_seconds',1)
+        result['photo_settle_seconds']=delay if type(delay) is int and 1 <= delay <= 30 else 1
         result['body_anchor_verified'] = data.get('body_anchor_verified') is True
         return result
     except (OSError, ValueError, TypeError):
-        return {'quote_exit_offset': 500, 'photo_settle_seconds':12, 'body_anchor_verified': False}
+        return {'quote_exit_offset': 500, 'photo_settle_seconds':1, 'body_anchor_verified': False}
 
 def save_editor_positions(values):
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -262,7 +264,7 @@ def save_editor_positions(values):
                for key in POSITION_FIELDS}
     payload['quote_exit_offset'] = int(values.quote_exit_offset.get())
     photo_delay=getattr(values,'photo_settle_seconds',None)
-    payload['photo_settle_seconds'] = int(photo_delay.get()) if photo_delay is not None else 12
+    payload['photo_settle_seconds'] = int(photo_delay.get()) if photo_delay is not None else 1
     payload['body_anchor_verified'] = bool(getattr(values,'body_anchor_verified',False))
     tmp = CONFIG_PATH.with_suffix('.tmp')
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -498,10 +500,13 @@ def parse_pasted_draft(raw,photos,default_subtitle=None):
         if not title and not blocks and not buf:title=heading
         elif re.match(r'^Q\.\s*',heading,re.I):
             flush()
-            if re.search(r'총평|마무리|한마디|전체\s*평가',heading):
+            if re.search(r'총평|마무리|한마디|전체\s*평가|최종\s*(?:추천|평가|후기)|종합\s*(?:평가|추천)',heading):
                 in_final=True
             else:
                 blocks.append({'type':'question','value':heading})
+        elif title and re.fullmatch(r'(?:시아애비의?\s*)?(?:마무리(?:하며|하면서|히면서|한마디)?|최종\s*추천(?:은)?|총평|전체\s*평가)\s*[?？:：<＜!！]*',heading,re.I):
+            flush()
+            in_final=True
         elif re.fullmatch(r'A\.',heading,re.I):
             if not in_final:
                 flush()
@@ -953,10 +958,10 @@ def _paste_filename_by_visible_row(dialog, filename, notify):
 
 
 def photo_upload_delay(seconds, suffix):
-    return max(3,min(30,int(seconds)))+(1.5 if suffix.lower()=='.gif' else 0)
+    return max(1,min(30,int(seconds)))+(1.5 if suffix.lower()=='.gif' else 0)
 
 
-def upload_via_naver_button(path, photo_button, notify, photo_settle_seconds=12):
+def upload_via_naver_button(path, photo_button, notify, photo_settle_seconds=1):
     """Fail closed when Windows file picker is missing; never type path into blog."""
     import pyautogui, pyperclip
     if not photo_button:
@@ -984,12 +989,17 @@ def upload_via_naver_button(path, photo_button, notify, photo_settle_seconds=12)
     dialog=win32gui.GetForegroundWindow()
     if not dialog or win32gui.GetClassName(dialog)!='#32770':
         raise RuntimeError('사진 선택 창이 활성화되지 않았습니다.')
+    notify('사진 선택 창 준비 대기 2초: '+path.name)
+    time.sleep(2.0)
+    if win32gui.GetForegroundWindow()!=dialog:
+        raise RuntimeError('사진 선택 창 포커스가 바뀌었습니다.')
     # Windows common file dialog: Alt+N focuses the File name edit.
     pyautogui.hotkey('alt','n')
-    time.sleep(.25)
+    time.sleep(.5)
     if win32gui.GetForegroundWindow()!=dialog:
         raise RuntimeError('사진 선택 창 포커스가 바뀌었습니다.')
     pyperclip.copy(str(path))
+    pyautogui.hotkey('ctrl','a')
     pyautogui.hotkey('ctrl','v')
     time.sleep(.3)
     if win32gui.GetForegroundWindow()!=dialog:
@@ -1067,7 +1077,7 @@ def automate_naver(data, notify, wait_for_focus, photo_button, body_point,
                    quote_button, subtitle_quote_style, question_quote_style, final_quote_style,
                    quote_exit_offset, pause_event, stop_event,
                    start_block=0, title_done=False, progress=None,
-                   photo_settle_seconds=12):
+                   photo_settle_seconds=1):
     """Foreground keyboard entry; supports checkpoint restart without rewriting the title."""
     import pyautogui
     pyautogui.PAUSE=.08
@@ -1244,7 +1254,7 @@ class App:
         self.body_anchor_verified=saved_positions.get('body_anchor_verified',False)
         self.quote_exit_offset=tk.IntVar(value=saved_positions.get('quote_exit_offset',500))
         self.quote_exit_offset.trace_add('write', self.save_positions_if_valid)
-        self.photo_settle_seconds=tk.IntVar(value=saved_positions.get('photo_settle_seconds',12))
+        self.photo_settle_seconds=tk.IntVar(value=saved_positions.get('photo_settle_seconds',1))
         self.photo_settle_seconds.trace_add('write', self.save_positions_if_valid)
         ttk.Label(main,text='전역 단축키: F7 입력 시작 · F8 일시정지/이어쓰기 · F9 중지',foreground='#175b80').pack(anchor='w')
         positions_panel=ttk.LabelFrame(main,text='네이버 위치 설정')
@@ -1266,9 +1276,9 @@ class App:
         ttk.Label(exit_row,text='기본 500 · 본문 첫 줄 좌표 기준 · 화면 배율이 바뀌면 재조정',foreground='#5d6870').pack(side='left')
         photo_delay_row=ttk.Frame(positions_panel);photo_delay_row.pack(fill='x',pady=(5,0))
         ttk.Label(photo_delay_row,text='사진 업로드 후 대기 시간 (초)').pack(side='left')
-        ttk.Spinbox(photo_delay_row,from_=3,to=30,increment=1,width=6,
+        ttk.Spinbox(photo_delay_row,from_=1,to=30,increment=1,width=6,
                     textvariable=self.photo_settle_seconds).pack(side='left',padx=(8,6))
-        ttk.Label(photo_delay_row,text='3~30초 선택 · GIF는 1.5초 추가 · 느린 PC는 더 길게 설정',
+        ttk.Label(photo_delay_row,text='1~30초 선택 · 기본 1초 · 사진창 준비 대기 2초 별도',
                   foreground='#5d6870').pack(side='left')
 
         positions_row=ttk.Frame(positions_panel);positions_row.pack(fill='x',pady=(4,4))
@@ -1297,7 +1307,7 @@ class App:
             offset=int(self.quote_exit_offset.get())
             if not 100 <= offset <= 1500:return
             photo_delay=int(self.photo_settle_seconds.get())
-            if not 3 <= photo_delay <= 30:return
+            if not 1 <= photo_delay <= 30:return
             save_editor_positions(self)
         except (ValueError, tk.TclError, OSError):
             pass
@@ -1307,7 +1317,7 @@ class App:
         for field in POSITION_FIELDS:setattr(self,field,None)
         self.body_anchor_verified=False
         self.quote_exit_offset.set(500)
-        self.photo_settle_seconds.set(12)
+        self.photo_settle_seconds.set(1)
         self.save_positions_if_valid()
         self.set_saved_positions_status()
         self.setstatus('위치 설정 초기화 완료 — 다음 입력 전 다시 위치를 지정해 주세요')
