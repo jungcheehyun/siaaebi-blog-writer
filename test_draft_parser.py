@@ -158,18 +158,19 @@ class DraftParsingTests(unittest.TestCase):
             self.assertEqual(loaded['body_point'],(700,450))
             self.assertTrue(loaded['body_anchor_verified'])
 
-    def test_photo_delay_allows_three_seconds(self):
+    def test_photo_delay_allows_one_second(self):
         import app,inspect,json
         from unittest.mock import patch
         self.assertEqual(app.photo_upload_delay(3,'.jpg'),3)
-        self.assertEqual(app.photo_upload_delay(1,'.jpg'),3)
+        self.assertEqual(app.photo_upload_delay(1,'.jpg'),1)
         self.assertEqual(app.photo_upload_delay(30,'.jpg'),30)
         self.assertEqual(app.photo_upload_delay(3,'.gif'),4.5)
+        self.assertEqual(app.photo_upload_delay(0,'.jpg'),1)
         with tempfile.TemporaryDirectory() as folder:
             config=Path(folder)/'positions.json'
-            config.write_text(json.dumps({'photo_settle_seconds':3}),encoding='utf-8')
+            config.write_text(json.dumps({'photo_settle_seconds':1}),encoding='utf-8')
             with patch.object(app,'CONFIG_PATH',config):
-                self.assertEqual(app.load_editor_positions()['photo_settle_seconds'],3)
+                self.assertEqual(app.load_editor_positions()['photo_settle_seconds'],1)
 
 
     def test_chatgpt_prompt_matches_parser_and_prefills_current_fields(self):
@@ -415,6 +416,21 @@ class DraftParsingTests(unittest.TestCase):
         self.assertNotIn("A.",data["blocks"][-2]["value"])
         self.assertIn("가족외식",data["blocks"][-2]["value"])
         self.assertEqual(data["blocks"][-1]["value"],"#의정부양촌리 #돼지갈비")
+
+    def test_final_recommendation_and_parking_convert_to_frame(self):
+        raw=("제목\n[부제목] 광명시장 맛집\nQ. 외관은?\n[사진 1]\nA.\n좋아요\n"
+             "Q. 주차는 편한가요?\nA.\n유료주차장 이용\n"
+             "Q. 시아애비의 최종 추천은?\nA.\n잔치국수 추천\n#광명시장")
+        data=parse_pasted_draft(raw,self.photos)
+        self.assertEqual([b['type'] for b in data['blocks']][-3:],['final_quote','text','text'])
+        self.assertEqual(data['blocks'][-2]['value'],'잔치국수 추천')
+        self.assertIn('Q. 주차는 편한가요?', [b.get('value') for b in data['blocks']])
+
+    def test_picker_waits_before_paste(self):
+        import inspect,app
+        source=inspect.getsource(app.upload_via_naver_button)
+        self.assertLess(source.index('time.sleep(2.0)'),source.index("pyautogui.hotkey('alt','n')"))
+        self.assertLess(source.index('time.sleep(.5)'),source.index("pyautogui.hotkey('ctrl','v')"))
 
     def test_explicit_final_frame_marker(self):
         raw=("의정부에 이렇게 큰 고깃집이?\n[부제목] 양촌리 돼지갈비 맛집\n"
