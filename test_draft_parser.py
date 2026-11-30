@@ -58,15 +58,15 @@ class DraftParsingTests(unittest.TestCase):
         fake_auto.hotkey.assert_called_once_with("alt","n")
         focus.assert_called_once_with(123)
 
-    def test_file_picker_recovery_is_path_verified_and_never_blind_enter(self):
+    def test_legacy_photo_picker_uses_keyboard_sequence(self):
         import app,inspect
         source=inspect.getsource(app.upload_via_naver_button)
-        self.assertIn("_recover_filename_control_with_shortcut(dialog,notify)",source)
-        self.assertIn("_write_windows_file_name(focus_edit,str(path))",source)
-        self.assertIn("_paste_windows_file_name(focus_edit,str(path))",source)
-        self.assertIn("if not opened:",source)
-        self.assertNotIn("pyautogui.press('enter')",source)
-        self.assertNotIn("hotkey('ctrl', 'l')",source)
+        steps=["pyautogui.hotkey('alt','n')","pyperclip.copy(str(path))","pyautogui.hotkey('ctrl','v')","pyautogui.press('enter')"]
+        positions=[source.index(step) for step in steps]
+        self.assertEqual(positions,sorted(positions))
+        self.assertNotIn("_write_windows_file_name",source)
+        self.assertNotIn("_paste_filename_by_visible_row",source)
+
 
     def test_windows_filename_is_written_and_verified_with_correct_win32_lengths(self):
         import ctypes
@@ -112,14 +112,13 @@ class DraftParsingTests(unittest.TestCase):
                     return 1
                 self.assertFalse(app._verify_windows_file_name(12345,expected,sender=sender))
 
-    def test_photo_upload_does_not_use_unverified_enter_or_address_bar(self):
+    def test_photo_upload_checks_dialog_before_keyboard_input(self):
         import inspect,app
         body=inspect.getsource(app.upload_via_naver_button)
         self.assertNotIn("hotkey('ctrl', 'l')",body)
-        self.assertNotIn("hotkey('alt', 'n')",body)
-        self.assertNotIn("pyautogui.press('enter')",body)
-        self.assertIn("_write_windows_file_name(edit,str(path))",body)
-        self.assertIn("_paste_windows_file_name(edit,str(path))",body)
+        self.assertLess(body.index("_wait_for_native_file_dialog(timeout=8.0)"),body.index("pyautogui.hotkey('alt','n')"))
+        self.assertIn("win32gui.GetForegroundWindow()!=dialog",body)
+
 
     def test_final_frame_exit_creates_separate_normal_paragraph(self):
         import app, sys
@@ -159,14 +158,19 @@ class DraftParsingTests(unittest.TestCase):
             self.assertEqual(loaded['body_point'],(700,450))
             self.assertTrue(loaded['body_anchor_verified'])
 
-    def test_slow_pc_photo_delay_is_configurable_and_bounded(self):
-        import app,inspect
-        source=inspect.getsource(app.upload_via_naver_button)
-        self.assertIn('photo_settle_seconds=12',inspect.signature(app.upload_via_naver_button).__str__())
-        self.assertIn('delay=min(36,base+size_padding+',source)
-        self.assertIn('_wait_for_native_file_dialog(timeout=16.0)',source)
-        self.assertIn('range(100)',source)
-        self.assertIn('네이버 사진 처리 대기',source)
+    def test_photo_delay_allows_three_seconds(self):
+        import app,inspect,json
+        from unittest.mock import patch
+        self.assertEqual(app.photo_upload_delay(3,'.jpg'),3)
+        self.assertEqual(app.photo_upload_delay(1,'.jpg'),3)
+        self.assertEqual(app.photo_upload_delay(30,'.jpg'),30)
+        self.assertEqual(app.photo_upload_delay(3,'.gif'),4.5)
+        with tempfile.TemporaryDirectory() as folder:
+            config=Path(folder)/'positions.json'
+            config.write_text(json.dumps({'photo_settle_seconds':3}),encoding='utf-8')
+            with patch.object(app,'CONFIG_PATH',config):
+                self.assertEqual(app.load_editor_positions()['photo_settle_seconds'],3)
+
 
     def test_chatgpt_prompt_matches_parser_and_prefills_current_fields(self):
         import app
