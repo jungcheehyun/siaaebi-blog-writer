@@ -136,7 +136,7 @@ class DraftParsingTests(unittest.TestCase):
         self.assertEqual(presses[1][1]['interval'],.3)
         self.assertNotEqual([name for name,_ in presses],['end','enter'])
 
-    def test_photo_delay_is_saved_per_pc_and_old_config_defaults_to_12(self):
+    def test_photo_delay_is_saved_per_pc_and_old_config_defaults_to_1(self):
         import json, app
         from unittest.mock import patch
         from types import SimpleNamespace
@@ -145,7 +145,7 @@ class DraftParsingTests(unittest.TestCase):
             config.write_text(json.dumps({'quote_exit_offset':500,
                                           'body_anchor_verified':True}),encoding='utf-8')
             with patch.object(app,'CONFIG_PATH',config):
-                self.assertEqual(app.load_editor_positions()['photo_settle_seconds'],12)
+                self.assertEqual(app.load_editor_positions()['photo_settle_seconds'],1)
             controls=SimpleNamespace(
                 quote_exit_offset=SimpleNamespace(get=lambda:500),
                 photo_settle_seconds=SimpleNamespace(get=lambda:22),
