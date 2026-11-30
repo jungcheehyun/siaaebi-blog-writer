@@ -5,7 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-APP_VERSION = 'v18.23'
+APP_VERSION = 'v18.24'
 RELEASES_API = 'https://api.github.com/repos/jungcheehyun/siaaebi-blog-writer/releases/latest'
 UPDATE_ASSET = 'siaaebi-update.zip'
 CHECKSUM_ASSET = 'siaaebi-update.zip.sha256'
@@ -202,6 +202,7 @@ A.
 - 모바일 화면을 위해 한 줄 약 15~25자, 한두 줄마다 빈 줄을 넣으세요
 - 왼쪽 정렬에 맞는 자연스러운 문단, 사진은 가운데 배치될 예정입니다
 - 일반 문장 끝에는 마침표를 가급적 쓰지 마세요
+- ㅋㅋ, ㅎㅎ는 사용하지 말고 웃음 표현이 필요하면 하하를 자연스럽게 사용하세요
 - 가격은 만천원, 만사천원 등 한글 표현을 사용하세요
 - 첨부 사진과 방문 메모로 확인되지 않은 사실이나 감상은 꾸며내지 마세요
 - 작성자의 기존 블로그 글을 제공하면 그 사람의 말투와 인사를 따라 쓰세요
@@ -898,6 +899,59 @@ def _paste_windows_file_name(edit, filename):
             except Exception:pass
 
 
+def _paste_filename_by_visible_row(dialog, filename, notify):
+    """Use the visible filename row, without depending on native Edit discovery."""
+    import ctypes, os, pyautogui, pyperclip, win32gui
+    if win32gui.GetForegroundWindow()!=dialog:
+        return False
+    left,top,right,bottom=win32gui.GetWindowRect(dialog)
+    button=win32gui.GetDlgItem(dialog,1)
+    if not button or not win32gui.IsWindowVisible(button):
+        return False
+    bl,bt,br,bb=win32gui.GetWindowRect(button)
+    if not (left<=bl<br<=right and top<=bt<bb<=bottom):
+        return False
+    # Standard Windows picker: File name row is immediately above Open.
+    # Scale the vertical offset using the actual Open button height.
+    x=left+int((bl-left)*.62)
+    y=bt-int((bb-bt)*.75)
+    if not (left<x<bl and top+(bottom-top)*.55<y<bt):
+        return False
+    try:
+        backup=pyperclip.paste()
+    except Exception:
+        backup=None
+    try:
+        notify('파일 이름 칸 직접 클릭 및 전체 경로 붙여넣기: '+str(filename))
+        pyautogui.click(x,y)
+        time.sleep(.25)
+        if win32gui.GetForegroundWindow()!=dialog:
+            return False
+        # Alt+N targets File name(N) on Korean and English Windows.
+        pyautogui.hotkey('alt','n')
+        time.sleep(.25)
+        if win32gui.GetForegroundWindow()!=dialog:
+            return False
+        pyperclip.copy(str(filename))
+        pyautogui.hotkey('ctrl','a')
+        pyautogui.hotkey('ctrl','v')
+        time.sleep(.35)
+        if win32gui.GetForegroundWindow()!=dialog:
+            return False
+        pyperclip.copy('SIAAEBI_VERIFY_FILENAME_NOT_COPIED')
+        pyautogui.hotkey('ctrl','a')
+        pyautogui.hotkey('ctrl','c')
+        time.sleep(.3)
+        actual=pyperclip.paste().strip().strip('"')
+        if win32gui.GetForegroundWindow()!=dialog:
+            return False
+        return os.path.normcase(actual)==os.path.normcase(str(filename))
+    finally:
+        if backup is not None:
+            try: pyperclip.copy(backup)
+            except Exception: pass
+
+
 def upload_via_naver_button(path, photo_button, notify, photo_settle_seconds=12):
     """Fail closed when Windows file picker is missing; never type path into blog."""
     import pyautogui, pyperclip
@@ -955,9 +1009,14 @@ def upload_via_naver_button(path, photo_button, notify, photo_settle_seconds=12)
                       if item[0]>dlg_rect[1]+(dlg_rect[3]-dlg_rect[1])*.55]
         return [item[1] for item in sorted(controls,reverse=True)]
 
-    edits=filename_edits()
-    notify('파일 선택 창 확인 · 입력칸 후보 '+str(len(edits))+'개 · 사진: '+path.name)
     opened=False
+    try:
+        opened=_paste_filename_by_visible_row(dialog,str(path),notify)
+    except Exception as e:
+        notify('파일 이름 직접 입력 오류: '+str(e))
+    edits=[] if opened else filename_edits()
+    if not opened:
+        notify('직접 입력 검증 실패 · 기존 입력칸 탐색으로 복구: '+str(len(edits))+'개')
     for edit in edits:
         if dialog_closed() or win32gui.GetForegroundWindow()!=dialog:
             raise RuntimeError('파일명을 입력하기 전에 사진 선택 창의 포커스가 바뀌었습니다: '+path.name)
