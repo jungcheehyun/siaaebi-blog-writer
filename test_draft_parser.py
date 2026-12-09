@@ -185,18 +185,26 @@ class DraftParsingTests(unittest.TestCase):
         self.assertIn("[부제목]", prompt)
         self.assertIn("Q. 사진 내용과 관련된 자연스러운 질문?", prompt)
         self.assertIn("[사진 1]\nA.\n", prompt)
-        self.assertIn("[마무리]\n", prompt)
+        self.assertIn("A. 다음 첫 문장에서 질문에 대한 직접적인 답을 먼저", prompt)
+        self.assertIn("\n마무리한마디 <\n", prompt)
+        self.assertNotIn("\n> 마무리한마디 <\n", prompt)
+        self.assertNotIn("\n[마무리]\n", prompt)
+        self.assertIn("필명은 '시아애비'로 고정", prompt)
         self.assertIn("말투", prompt)
         self.assertIn("완성 원고만 출력", prompt)
         self.assertNotIn("OPENAI_API_KEY",prompt)
         sample = ("후킹 제목\n[부제목] 의정부 순대국 맛집 복실네\n"
                   "안녕하세요\nQ. 어떤가요?\n[사진 1]\nA.\n맛있어요\n"
-                  "[마무리]\n또 먹고 싶어요\n#의정부맛집")
-        parsed = app.parse_pasted_draft(sample, self.photos)
-        self.assertEqual([b["type"] for b in parsed["blocks"]],
-                         ["hero_quote","text","question","image","answer_label",
-                          "text","final_quote","text","text"])
-        self.assertEqual(parsed["blocks"][-3]["value"], "마무리한마디")
+                  "마무리한마디 <\n또 먹고 싶어요\n#의정부맛집")
+        for heading in ("마무리한마디 <", "[마무리]"):
+            with self.subTest(heading=heading):
+                parsed = app.parse_pasted_draft(
+                    sample.replace("마무리한마디 <", heading), self.photos)
+                self.assertEqual([b["type"] for b in parsed["blocks"]],
+                                 ["hero_quote","text","question","image","answer_label",
+                                  "text","final_quote","text","text"])
+                self.assertEqual(parsed["blocks"][-3]["value"], "마무리한마디")
+                self.assertEqual(parsed["blocks"][-2]["value"], "또 먹고 싶어요")
 
     def test_copy_chatgpt_prompt_button_writes_clipboard_without_browser(self):
         import app
@@ -219,7 +227,10 @@ class DraftParsingTests(unittest.TestCase):
         root.clipboard_clear.assert_called_once()
         root.clipboard_append.assert_called_once()
         root.update_idletasks.assert_called_once()
-        self.assertIn("사진 수: 2장", root.clipboard_append.call_args.args[0])
+        copied = root.clipboard_append.call_args.args[0]
+        self.assertIn("사진 수: 2장", copied)
+        self.assertIn("질문에 대한 직접적인 답을 먼저", copied)
+        self.assertIn("\n마무리한마디 <\n", copied)
         info.assert_called_once()
         error.assert_not_called()
         browse.assert_not_called()
