@@ -5,7 +5,7 @@ from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-APP_VERSION = 'v18.27'
+APP_VERSION = 'v18.28'
 RELEASES_API = 'https://api.github.com/repos/jungcheehyun/siaaebi-blog-writer/releases/latest'
 UPDATE_ASSET = 'siaaebi-update.zip'
 CHECKSUM_ASSET = 'siaaebi-update.zip.sha256'
@@ -199,7 +199,7 @@ A.
 
 [글쓰기 스타일]
 - 내용은 약 1,500자 내외를 기준으로 사진 수에 맞춰 자연스럽게 조절하세요
-- 모바일 화면을 위해 한 줄 약 15~25자, 한두 줄마다 빈 줄을 넣으세요
+- 모바일 화면을 위해 한 줄 약 15~25자로 작성하세요. 같은 내용의 줄은 이어 쓰고, 의미가 끝날 때마다 빈 줄 한 칸으로 단락을 구분하세요
 - 왼쪽 정렬에 맞는 자연스러운 문단, 사진은 가운데 배치될 예정입니다
 - 일반 문장 끝에는 마침표를 가급적 쓰지 마세요
 - ㅋㅋ, ㅎㅎ는 사용하지 말고 웃음 표현이 필요하면 하하를 자연스럽게 사용하세요
@@ -416,7 +416,7 @@ def clean_data(data):
             if b['type']=='final_quote':v=re.sub(r'^Q\.?\s*','',v).strip()
             if b['type']=='answer_label':v='A.'
             if b['type']=='text':
-                v=re.sub(r'\n{2,}','\n',v)
+                v=re.sub(r'\n{3,}','\n\n',v)
             b['value']=v
     return data
 
@@ -453,6 +453,9 @@ def parse_pasted_draft(raw,photos,default_subtitle=None):
     for original in raw.replace('\r','').split('\n'):
         line=strip_draft_markdown(original)
         if not line or line=='---':
+            # Keep one empty line *inside* prose, not around photos or Q/A markers.
+            if not line and buf and buf[-1] != '':
+                buf.append('')
             continue
         fm=FINAL_MARKER.fullmatch(line)
         if fm:
@@ -610,8 +613,9 @@ def save_preview(data):
         elif typ=='answer_label':
             pieces.append('<p class="answer-label">A.</p>')
         elif typ=='text':
-            for para in block['value'].split('\n'):
-                if para.strip():pieces.append('<p>'+html.escape(para)+'</p>')
+            # Single newlines are mobile line wraps; only a blank line ends a paragraph.
+            for para in re.split(r'\n{2,}', block['value']):
+                if para.strip():pieces.append('<p>'+html.escape(para.strip())+'</p>')
         elif typ=='image':
             uri=Path(block['path']).resolve().as_uri()
             pieces.append('<figure><img src="'+uri+'"><figcaption>'+html.escape(block.get('caption',''))+'</figcaption></figure>')
@@ -670,9 +674,9 @@ def clipboard_image(path):
 
 
 def tidy_text(value):
-    """Remove blank lines while retaining intentional single line breaks."""
+    """Preserve one intentional blank line between meaning-based paragraphs."""
     lines=[re.sub(r'[ \t]+', ' ', line).strip() for line in str(value).replace('\r','').split('\n')]
-    return '\n'.join(line for line in lines if line)
+    return re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
 
 
 class InputCancelled(Exception):
