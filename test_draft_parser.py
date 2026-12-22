@@ -250,6 +250,45 @@ class DraftParsingTests(unittest.TestCase):
         self.assertEqual(data["blocks"][2]["value"], "A.")
         self.assertEqual(data["blocks"][3]["value"], "가게 외관이 눈에 띄었어요\n다음 줄도 짧게 적어요")
 
+    def test_blank_lines_survive_parser_cleaner_and_preview(self):
+        import app
+        from unittest.mock import patch
+        raw = ("강동구 명일동 실내 키즈카페 후기\n"
+               "[부제목] 프레리키즈카페 명일동점\n"
+               "안녕하세요 시아애비입니다\n\n"
+               "날씨가 추워서\n아이와 방문했어요\n\n"
+               "기구가 정말 많았어요\n"
+               "Q. 가장 좋았던 놀이는?\n[사진 1]\nA.\n"
+               "시아가 좋아했어요\n함께 놀았어요\n\n"
+               "다음에는 축구도 해볼게요\n\n\n"
+               "마무리한마디 <\n또 오고 싶어요\n\n감사합니다")
+        parsed = parse_pasted_draft(raw, self.photos)
+        blocks = parsed["blocks"]
+        self.assertEqual([b["type"] for b in blocks],
+                         ["hero_quote", "text", "question", "image", "answer_label",
+                          "text", "final_quote", "text"])
+        self.assertEqual(blocks[1]["value"],
+                         "안녕하세요 시아애비입니다\n\n날씨가 추워서\n아이와 방문했어요\n\n기구가 정말 많았어요")
+        self.assertEqual(blocks[5]["value"],
+                         "시아가 좋아했어요\n함께 놀았어요\n\n다음에는 축구도 해볼게요")
+        self.assertEqual(blocks[7]["value"], "또 오고 싶어요\n\n감사합니다")
+        with patch.object(app, "OUTPUT", Path(self.temp.name)):
+            preview = app.save_preview(parsed).read_text(encoding="utf-8")
+        self.assertIn("<p>날씨가 추워서\n아이와 방문했어요</p>", preview)
+        self.assertIn("<p>기구가 정말 많았어요</p>", preview)
+        self.assertIn("<p>시아가 좋아했어요\n함께 놀았어요</p>", preview)
+        self.assertIn("<p>다음에는 축구도 해볼게요</p>", preview)
+
+    def test_typing_normalization_keeps_meaning_based_blank_paragraphs(self):
+        import app
+        original = "  첫째 줄  \n  이어지는 줄 \n\n  새 단락 \n\n\n\n 마지막 단락 \n"
+        self.assertEqual(app.tidy_text(original),
+                         "첫째 줄\n이어지는 줄\n\n새 단락\n\n마지막 단락")
+        cleaned = app.clean_data({"title": "제목", "blocks": [
+            {"type": "text", "value": "첫 줄\n\n두번째 문단\n\n\n세번째 문단"}]})
+        self.assertEqual(cleaned["blocks"][0]["value"],
+                         "첫 줄\n\n두번째 문단\n\n세번째 문단")
+
     def test_camera_emoji_photo_marker_is_image(self):
         data = parse_pasted_draft(
             "후킹 제목\n[부제목] 의정부 순대국 복실네\nQ. 외관은?\n"
@@ -477,7 +516,7 @@ class DraftParsingTests(unittest.TestCase):
                     "#맛집 #시아애비", self.photos)
                 preview = save_preview(data).read_text(encoding='utf-8')
         self.assertIn('class="final-frame">마무리한마디</blockquote>', preview)
-        self.assertIn('<p>정말 맛있었어요</p>', preview)
+        self.assertIn('<p>정말 맛있었어요\n또 갈게요</p>', preview)
         self.assertNotIn('class="final-frame">정말 맛있었어요', preview)
 
     def test_image_upload_never_navigates_to_image_path_in_address_bar(self):
