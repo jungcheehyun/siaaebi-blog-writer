@@ -516,7 +516,7 @@ class DraftParsingTests(unittest.TestCase):
                     "#맛집 #시아애비", self.photos)
                 preview = save_preview(data).read_text(encoding='utf-8')
         self.assertIn('class="final-frame">마무리한마디</blockquote>', preview)
-        self.assertIn('<p>정말 맛있었어요</p>', preview)
+        self.assertIn('<p>정말 맛있었어요\n또 갈게요</p>', preview)
         self.assertNotIn('class="final-frame">정말 맛있었어요', preview)
 
     def test_image_upload_never_navigates_to_image_path_in_address_bar(self):
